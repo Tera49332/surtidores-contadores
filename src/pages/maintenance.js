@@ -99,8 +99,12 @@ export async function renderMaintenancePage() {
       let totalDescuadres = 0;
       let totalCompensados = 0;
       let acumuladoDesvio = 0;
+      let totalApp = 0;
+      let totalMagon = 0;
 
       for (const r of item.registros) {
+        totalApp += r.litrosApp;
+        totalMagon += r.litrosMagon;
         if (r.estado === 'descuadre') {
           totalDescuadres++;
           acumuladoDesvio += r.dif;
@@ -109,6 +113,7 @@ export async function renderMaintenancePage() {
         }
       }
 
+      const netoAcumulado = Math.round((totalApp - totalMagon) * 100) / 100;
       const ultimo = item.registros[item.registros.length - 1];
       return {
         ...item,
@@ -116,6 +121,9 @@ export async function renderMaintenancePage() {
         totalDescuadres,
         totalCompensados,
         acumuladoDesvio,
+        totalApp,
+        totalMagon,
+        netoAcumulado,
         ultimo
       };
     });
@@ -150,6 +158,9 @@ export async function renderMaintenancePage() {
                 const s = r.dif >= 0 ? '+' : '';
                 return `${f}: <strong>${s}${r.dif}L</strong>`;
               }).join(' ➔ ');
+              const netoSign = a.netoAcumulado > 0 ? '+' : '';
+              const netoOk = Math.abs(a.netoAcumulado) <= 15;
+              const netoColor = netoOk ? '#1b5e20' : '#b71c1c';
               return `
                 <div style="background: #ffffff; border: 1px solid #ffcdd2; border-radius: 10px; padding: 0.7rem 0.85rem;">
                   <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
@@ -160,6 +171,9 @@ export async function renderMaintenancePage() {
                   </div>
                   <div style="font-size: 0.78rem; color: #334155; margin-top: 4px;">
                     Evolución: ${ultimos}
+                  </div>
+                  <div style="font-size: 0.76rem; color: ${netoColor}; font-weight: 700; margin-top: 3px;">
+                    Balance neto (${a.registros.length} días): ${netoSign}${a.netoAcumulado} L ${netoOk ? '(se compensa)' : ''}
                   </div>
                 </div>
               `;
@@ -219,13 +233,17 @@ export async function renderMaintenancePage() {
         `;
       }).join('');
 
+      const netoSign = m.netoAcumulado > 0 ? '+' : '';
+      const netoAbs = Math.abs(m.netoAcumulado);
+      const netoColor = netoAbs <= 15 ? '#2e7d32' : (netoAbs <= 60 ? '#e65100' : '#c62828');
+
       return `
         <div class="card maint-hose-card" style="background: #ffffff; border: 1.5px solid ${borderCol}; border-radius: 12px; overflow: hidden;">
           <div class="maint-hose-header" data-idx="${idx}" style="padding: 0.85rem 1rem; display: flex; justify-content: space-between; align-items: center; cursor: pointer; gap: 0.5rem;">
             <div>
               <strong style="color: #002B49; font-size: 0.92rem;">${m.calle} — ${m.producto}</strong>
               <div style="font-size: 0.74rem; color: var(--text-muted); margin-top: 2px;">
-                ${m.registros.length} días | ${m.totalDescuadres} descuadres | ${m.totalCompensados} compensados
+                ${m.registros.length} días | ${m.totalDescuadres} descuadres | ${m.totalCompensados} compensados | Neto: <strong style="color: ${netoColor};">${netoSign}${m.netoAcumulado} L</strong>
               </div>
             </div>
             <div style="display: flex; align-items: center; gap: 0.5rem;">
@@ -311,18 +329,20 @@ export async function renderMaintenancePage() {
             ? 'Descuadre puntual'
             : ult?.estado === 'compensado' ? 'Compensada' : 'Estable';
         const ultimasDifs = m.registros.slice(-5).map(r => `${r.dif >= 0 ? '+' : ''}${r.dif}L`).join(' -> ');
+        const netoTxt = `${m.netoAcumulado > 0 ? '+' : ''}${m.netoAcumulado} L`;
         return [
           `${m.calle} - ${m.producto}`,
           estadoTxt,
           `${m.totalDescuadres}`,
           `${m.totalCompensados}`,
+          netoTxt,
           ultimasDifs
         ];
       });
 
       autoTable(doc, {
         startY: 34,
-        head: [['Manguera / Calle', 'Estado', 'Descuadres', 'Compens.', 'Ultimos dias']],
+        head: [['Manguera / Calle', 'Estado', 'Desc.', 'Comp.', 'Neto acum.', 'Ultimos dias']],
         body: rows,
         styles: { fontSize: 8.5, cellPadding: 3 },
         headStyles: { fillColor: [0, 43, 73], textColor: 255 }
