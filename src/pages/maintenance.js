@@ -1,5 +1,5 @@
 import { createHeader } from '../components/header.js';
-import { getCuadresCombustible } from '../db.js';
+import { getCuadresCombustible, getReadings, saveCuadreCombustible } from '../db.js';
 import { BUSINESSES, getActiveBusiness, getActiveBusinessName } from '../utils/constants.js';
 import { isAdmin, getActiveBusinessId, setActiveBusinessId } from '../utils/session.js';
 import { formatDateTime } from '../utils/date-helpers.js';
@@ -29,7 +29,11 @@ export async function renderMaintenancePage() {
           ${BUSINESSES.map(b => `<option value="${b.id}" ${b.id === activeBusinessId ? 'selected' : ''}>${b.name}</option>`).join('')}
         </select>
       </div>
-      <div style="display: flex; align-items: center; gap: 0.5rem;">
+      <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+        <button id="btnMaintImportCsv" style="background: #0284c7; color: #fff; border: none; border-radius: 8px; padding: 7px 12px; font-size: 0.8rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;">
+          📤 Importar CSV
+        </button>
+        <input type="file" id="maintCsvInput" accept=".csv,text/csv" style="display: none;" />
         <button id="btnMaintPdf" style="background: #002B49; color: #fff; border: none; border-radius: 8px; padding: 7px 12px; font-size: 0.8rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;">
           📄 PDF Mantenimiento
         </button>
@@ -353,5 +357,189 @@ export async function renderMaintenancePage() {
     });
   }
 
+  const importBtn = container.querySelector('#btnMaintImportCsv');
+  const csvInput = container.querySelector('#maintCsvInput');
+  if (importBtn && csvInput) {
+    importBtn.addEventListener('click', () => csvInput.click());
+    csvInput.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      csvInput.value = '';
+      if (!file) return;
+
+      try {
+        const text = await file.text();
+        const parsed = parseVentasMangueraCsv(text);
+        if (!parsed.desde || !parsed.hasta || parsed.rows.length === 0) {
+          showToast('CSV no válido: faltan fechas Desde/Hasta o filas de mangueras', 'error');
+          return;
+        }
+
+        const desdeDate = parseEsDateTime(parsed.desde);
+        const hastaDate = parseEsDateTime(parsed.hasta);
+        if (!desdeDate || !hastaDate) {
+          showToast('No se pudieron leer las fechas Desde/Hasta del CSV', 'error');
+          return;
+        }
+
+        importBtn.disabled = true;
+        importBtn.textContent = '⏳ Procesando...';
+
+        const readings = await getReadings(activeBusinessId);
+        const findClosest = (targetDate) => {
+          let best = null;
+          let bestDiff = Infinity;
+          for (const r of readings) {
+            const diff = Math.abs(new Date(r.date).getTime() - targetDate.getTime());
+            if (diff < bestDiff) {
+              bestDiff = diff;
+              best = r;
+            }
+          }
+          return bestDiff <= 2 * 60 * 60 * 1000 ? best : null;
+        };
+
+        const startReading = findClosest(desdeDate);
+        const endReading = findClosest(hastaDate);
+
+        if (!startReading || !endReading) {
+          showToast(
+            `No se encontró lectura en la App cerca de ${!startReading ? parsed.desde : parsed.hasta}`,
+            'error'
+          );
+          return;
+        }
+
+        const mangueras = parsed.rows.map(row => {
+          const calleName = `Calle ${row.surtidor}`;
+          const prodName = normalizeCsvProduct(row.producto);
+          const startVal = Number(startReading.data?.[calleName]?.[prodName] ?? 0);
+          const endVal = Number(endReading.data?.[calleName]?.[prodName] ?? 0);
+          const litrosApp = Math.round((endVal - startVal) * 100) / 100;
+          const litrosMagon = Math.ceil(row.litros);
+          const dif = Math.round((litrosApp - litrosMagon) * 100) / 100;
+          const estado = Math.abs(dif) <= 5 ? 'ok' : 'descuadre';
+          return {
+            key: `${row.surtidor}_${prodName}`,
+            calle: calleName,
+            producto: prodName,
+            litrosApp,
+            litrosMagon,
+            dif,
+            difAyer: 0,
+            difNeto: dif,
+            estado
+          };
+        });
+
+        await saveCuadreCombustible(activeBusinessId, {
+          date: endReading.date,
+          periodo: `${parsed.desde} -> ${parsed.hasta}`,
+          origen: 'csv',
+          mangueras
+        });
+
+        const nDesc = mangueras.filter(m => m.estado === 'descuadre').length;
+        showToast(
+          `CSV importado (${mangueras.length} mangueras, ${nDesc} descuadre${nDesc === 1 ? '' : 's'})`,
+          nDesc === 0 ? 'success' : 'info'
+        );
+        window.dispatchEvent(new HashChangeEvent('hashchange'));
+      } catch (err) {
+        console.error('Error importando CSV:', err);
+        showToast('Error al importar el CSV: ' + (err.message || 'desconocido'), 'error');
+      } finally {
+        importBtn.disabled = false;
+        importBtn.textContent = '📤 Importar CSV';
+      }
+    });
+  }
+
   return container;
+}
+
+function parseEsDateTime(str) {
+  const m = String(str || '').match(/^(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}):(\d{2}):(\d{2})$/);
+  if (!m) return null;
+  return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]), Number(m[4]), Number(m[5]), Number(m[6]));
+}
+
+function normalizeCsvProduct(raw) {
+  const s = String(raw || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  if (s === 'diesel' || s === 'diesel e+' || s === 'gasoleo a') return 'Diesel e+';
+  if (s.includes('100%') || s.includes('nexa')) return 'Diesel Nexa';
+  if (s.includes('e+10') || s.includes('e+ 10')) return 'Diesel e+ 10';
+  if (s.includes('95')) return 'Gna 95';
+  if (s.includes('98')) return 'Gna 98';
+  if (s.includes('adblue')) return 'Adblue';
+  return String(raw || '').trim();
+}
+
+function splitCsvLine(line, sep) {
+  const cols = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      inQuotes = !inQuotes;
+    } else if (ch === sep && !inQuotes) {
+      cols.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  cols.push(cur.trim());
+  return cols;
+}
+
+function parseVentasMangueraCsv(text) {
+  const lines = String(text || '').split(/\r?\n/);
+  const fullText = lines.join('\n');
+  const desdeMatch = fullText.match(/Desde:\s*(\d{2}\/\d{2}\/\d{4}\s+\d{2}:\d{2}:\d{2})/i);
+  const hastaMatch = fullText.match(/Hasta:\s*(\d{2}\/\d{2}\/\d{4}\s+\d{2}:\d{2}:\d{2})/i);
+
+  let sep = ',';
+  let headerIdx = -1;
+  let idxSurtidor = -1;
+  let idxProducto = -1;
+  let idxLitros = -1;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (/surtidor/i.test(line) && /producto/i.test(line) && /litros/i.test(line)) {
+      sep = (line.split(';').length > line.split(',').length) ? ';' : ',';
+      const cols = splitCsvLine(line, sep).map(c => c.toLowerCase());
+      idxSurtidor = cols.findIndex(c => c === 'surtidor');
+      idxProducto = cols.findIndex(c => c === 'producto');
+      idxLitros = cols.findIndex(c => c === 'litros');
+      if (idxSurtidor >= 0 && idxProducto >= 0 && idxLitros >= 0) {
+        headerIdx = i;
+        break;
+      }
+    }
+  }
+
+  const rows = [];
+  if (headerIdx >= 0) {
+    for (let i = headerIdx + 1; i < lines.length; i++) {
+      const line = lines[i].trim();
+      if (!line) continue;
+      if (/total:/i.test(line)) break;
+      const cols = splitCsvLine(lines[i], sep);
+      const surtidor = parseInt(cols[idxSurtidor], 10);
+      const producto = cols[idxProducto];
+      const litrosRaw = String(cols[idxLitros] || '').replace(',', '.');
+      const litros = parseFloat(litrosRaw);
+      if (!Number.isNaN(surtidor) && producto && !Number.isNaN(litros)) {
+        rows.push({ surtidor, producto, litros });
+      }
+    }
+  }
+
+  return {
+    desde: desdeMatch ? desdeMatch[1] : null,
+    hasta: hastaMatch ? hastaMatch[1] : null,
+    rows
+  };
 }

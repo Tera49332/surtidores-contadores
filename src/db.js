@@ -6,5 +6,5 @@ export {
   saveGasReading, getGasReadings, getLatestGasReading, deleteGasReading,
   saveGasDelivery, getGasDeliveries, deleteGasDelivery,
   saveLavaderoReading, getLavaderoReadings, getLatestLavaderoReading,
-  getCuadresCombustible
+  getCuadresCombustible, saveCuadreCombustible
 } from './firebase/db.js';

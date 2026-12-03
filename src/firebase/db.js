@@ -574,3 +574,28 @@ export async function getCuadresCombustible(businessId) {
     return [];
   }
 }
+
+export async function saveCuadreCombustible(businessId, cuadreData) {
+  const bid = businessId || getActiveBusinessId() || 'estacion_33405';
+  const isoDate = new Date(cuadreData.date || Date.now()).toISOString();
+  const docId = cuadreData.id || `cuadre_${isoDate.replace(/[:.]/g, '-')}`;
+  const payload = {
+    ...cuadreData,
+    id: docId,
+    date: isoDate
+  };
+
+  if (isLocalMode) {
+    const data = localStorage.getItem(`${bid}_cuadres_combustible`);
+    const list = data ? JSON.parse(data) : [];
+    const idx = list.findIndex(item => item.id === docId);
+    if (idx >= 0) list[idx] = payload;
+    else list.push(payload);
+    localStorage.setItem(`${bid}_cuadres_combustible`, JSON.stringify(list));
+    return docId;
+  }
+
+  const ref = doc(db, `businesses/${bid}/cuadres_combustible`, docId);
+  await setDoc(ref, payload);
+  return docId;
+}
