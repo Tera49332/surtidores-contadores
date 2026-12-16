@@ -12,7 +12,8 @@ export async function renderRegisterPage() {
   const activeBusiness = getActiveBusiness();
   const usePrefix3 = activeBusiness.usePrefix3 !== false;
   const isDailyDiffGuard = ['estacion_33405', 'estacion_96544', 'estacion_34081', 'estacion_6082'].includes(activeBusiness.id);
-  const MAX_DAILY_DIFF = 10000;
+  const MAX_POSITIVE_DIFF = 10000;
+  const MAX_NEGATIVE_DIFF = -10;
   const businessName = getActiveBusinessName();
   const headerHtml = createHeader(isAdmin() ? 'Nueva Toma de Contadores' : 'Toma de Contadores', isAdmin());
   const servicesDef = getActiveServices();
@@ -151,7 +152,7 @@ export async function renderRegisterPage() {
     const valStr = (input.value !== undefined && input.value !== null ? String(input.value) : '').trim();
     const v = valStr === '' ? prev : (parseFloat(valStr.replace(',', '.')) || 0);
     const diff = v - prev;
-    const isLargeDiff = isDailyDiffGuard && Math.abs(diff) > MAX_DAILY_DIFF;
+    const isLargeDiff = isDailyDiffGuard && (diff > MAX_POSITIVE_DIFF || diff < MAX_NEGATIVE_DIFF);
     const isSmaller = v < prev;
 
     if (isLargeDiff) {
@@ -262,12 +263,12 @@ export async function renderRegisterPage() {
     if (largeDiffCounters.length > 0) {
       const proceed = confirm(
         `⚠️ REVISA LA TOMA DE DATOS — POSIBLE ERROR:\n\n` +
-        `Diferencia superior a ±${MAX_DAILY_DIFF.toLocaleString('es-ES')} L respecto a la lectura anterior:\n\n` +
+        `Hay totalizadores con diferencia sospechosa (> +${MAX_POSITIVE_DIFF.toLocaleString('es-ES')} L o < ${MAX_NEGATIVE_DIFF} L) respecto a la lectura anterior:\n\n` +
         largeDiffCounters.join('\n') +
-        `\n\nPulsa CANCELAR para revisar y corregir los datos (o Aceptar solo si estás seguro).`
+        `\n\nPulsa CANCELAR para revisar y corregir los datos (o Aceptar solo si estás seguro, ej. cambio de surtidor).`
       );
       if (!proceed) {
-        showToast('Revisa la toma de datos: posible error (> 10.000 L)', 'error');
+        showToast('Revisa la toma de datos: posible error en contadores', 'error');
         if (firstSuspectInput) {
           const secContent = firstSuspectInput.closest('.section-content');
           if (secContent) secContent.style.display = 'flex';
