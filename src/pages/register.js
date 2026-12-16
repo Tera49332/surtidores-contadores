@@ -11,6 +11,8 @@ export async function renderRegisterPage() {
 
   const activeBusiness = getActiveBusiness();
   const usePrefix3 = activeBusiness.usePrefix3 !== false;
+  const isDailyDiffGuard = ['estacion_33405', 'estacion_96544', 'estacion_34081', 'estacion_6082'].includes(activeBusiness.id);
+  const MAX_DAILY_DIFF = 10000;
   const businessName = getActiveBusinessName();
   const headerHtml = createHeader(isAdmin() ? 'Nueva Toma de Contadores' : 'Toma de Contadores', isAdmin());
   const servicesDef = getActiveServices();
@@ -117,6 +119,7 @@ export async function renderRegisterPage() {
                    style="background: #ffffff; border: 1.5px solid #002B49; border-radius: 8px; padding: 0.8rem; padding-right: 2.5rem; color: var(--text-main); font-size: 1.1rem; font-weight: 700; width: 100%; box-sizing: border-box;">
             <span style="position: absolute; right: 0.85rem; color: var(--text-muted); font-weight: 600; font-size: 0.9rem; pointer-events: none;">${unit}</span>
           </div>
+          <div class="counter-warning" style="display: none; margin-top: 0.35rem; font-size: 0.78rem; font-weight: 700; color: #b91c1c; background: #fef2f2; border: 1px solid #fecaca; border-radius: 6px; padding: 0.35rem 0.55rem;"></div>
         </div>
       `;
     });
@@ -134,7 +137,48 @@ export async function renderRegisterPage() {
 
   container.innerHTML = headerHtml + formHtml;
 
-  // Focus behavior depending on whether station uses 3-digit prefix or clear-on-focus (e.g., 33885)
+  const validateCounterInput = (input) => {
+    const group = input.closest('.input-group');
+    const warnEl = group ? group.querySelector('.counter-warning') : null;
+    if (!latestReading) {
+      input.style.borderColor = '#002B49';
+      input.style.background = '#ffffff';
+      if (warnEl) warnEl.style.display = 'none';
+      return { v: parseFloat(String(input.value || '').replace(',', '.')) || 0, prev: 0, diff: 0, isLargeDiff: false, isSmaller: false };
+    }
+
+    const prev = parseFloat(input.dataset.prev) || 0;
+    const valStr = (input.value !== undefined && input.value !== null ? String(input.value) : '').trim();
+    const v = valStr === '' ? prev : (parseFloat(valStr.replace(',', '.')) || 0);
+    const diff = v - prev;
+    const isLargeDiff = isDailyDiffGuard && Math.abs(diff) > MAX_DAILY_DIFF;
+    const isSmaller = v < prev;
+
+    if (isLargeDiff) {
+      input.style.borderColor = 'var(--error)';
+      input.style.background = '#fff5f5';
+      if (warnEl) {
+        const sign = diff >= 0 ? '+' : '';
+        warnEl.textContent = `⚠️ Revisa la toma de datos: posible error (${sign}${diff.toLocaleString('es-ES')} L respecto al anterior)`;
+        warnEl.style.display = 'block';
+      }
+    } else if (isSmaller) {
+      input.style.borderColor = 'var(--error)';
+      input.style.background = '#fff5f5';
+      if (warnEl) {
+        warnEl.textContent = `⚠️ Valor menor que la lectura anterior (${diff.toLocaleString('es-ES')} L)`;
+        warnEl.style.display = 'block';
+      }
+    } else {
+      input.style.borderColor = '#002B49';
+      input.style.background = '#ffffff';
+      if (warnEl) warnEl.style.display = 'none';
+    }
+
+    return { v, prev, diff, isLargeDiff, isSmaller };
+  };
+
+  // Focus and live validation behavior
   container.querySelectorAll('.input-counter').forEach(input => {
     input.addEventListener('focus', () => {
       if (input.dataset.usePrefix === '1') {
@@ -151,6 +195,7 @@ export async function renderRegisterPage() {
         }
       }
     });
+    input.addEventListener('input', () => validateCounterInput(input));
   });
 
   // Allow tapping "Ref: ..." to copy the full previous value if a counter didn't move
@@ -163,6 +208,7 @@ export async function renderRegisterPage() {
         const input = group ? group.querySelector('.input-counter') : null;
         if (input) {
           input.value = fillVal;
+          validateCounterInput(input);
           input.focus();
         }
       }
@@ -189,29 +235,48 @@ export async function renderRegisterPage() {
     e.preventDefault();
 
     const data = {};
+    const largeDiffCounters = [];
     const smallerCounters = [];
+    let firstSuspectInput = null;
     const dateInput = container.querySelector('#readingDateTime');
     const selectedDate = dateInput && dateInput.value ? new Date(dateInput.value) : new Date();
 
     container.querySelectorAll('.input-counter').forEach(input => {
       const s = input.dataset.service;
       const c = input.dataset.counter;
-      const prev = parseFloat(input.dataset.prev) || 0;
-      const valStr = (input.value !== undefined && input.value !== null ? String(input.value) : '').trim();
-      const v = valStr === '' ? prev : (parseFloat(valStr.replace(',', '.')) || 0);
+      const { v, prev, diff, isLargeDiff, isSmaller } = validateCounterInput(input);
 
-      if (v < prev) {
+      if (isLargeDiff) {
+        const sign = diff >= 0 ? '+' : '';
+        largeDiffCounters.push(`• ${s} (${c}): ${sign}${diff.toLocaleString('es-ES')} L (Nuevo ${v.toLocaleString('es-ES')} vs Ant. ${prev.toLocaleString('es-ES')})`);
+        if (!firstSuspectInput) firstSuspectInput = input;
+      } else if (isSmaller) {
         smallerCounters.push(`• ${s} (${c}): Nuevo ${v} L < Anterior ${prev} L`);
-        input.style.borderColor = 'var(--error)';
-      } else {
-        input.style.borderColor = '#002B49';
+        if (!firstSuspectInput) firstSuspectInput = input;
       }
 
       if (!data[s]) data[s] = {};
       data[s][c] = v;
     });
 
-    if (smallerCounters.length > 0) {
+    if (largeDiffCounters.length > 0) {
+      const proceed = confirm(
+        `⚠️ REVISA LA TOMA DE DATOS — POSIBLE ERROR:\n\n` +
+        `Diferencia superior a ±${MAX_DAILY_DIFF.toLocaleString('es-ES')} L respecto a la lectura anterior:\n\n` +
+        largeDiffCounters.join('\n') +
+        `\n\nPulsa CANCELAR para revisar y corregir los datos (o Aceptar solo si estás seguro).`
+      );
+      if (!proceed) {
+        showToast('Revisa la toma de datos: posible error (> 10.000 L)', 'error');
+        if (firstSuspectInput) {
+          const secContent = firstSuspectInput.closest('.section-content');
+          if (secContent) secContent.style.display = 'flex';
+          firstSuspectInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          firstSuspectInput.focus();
+        }
+        return;
+      }
+    } else if (smallerCounters.length > 0) {
       const proceed = confirm(
         `Aviso: Los siguientes totalizadores tienen un valor menor que la lectura anterior:\n\n` +
         smallerCounters.join('\n') +
