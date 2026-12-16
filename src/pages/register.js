@@ -148,6 +148,8 @@ export async function renderRegisterPage() {
       return { v: parseFloat(String(input.value || '').replace(',', '.')) || 0, prev: 0, diff: 0, isLargeDiff: false, isSmaller: false };
     }
 
+    const s = input.dataset.service;
+    const c = input.dataset.counter;
     const prev = parseFloat(input.dataset.prev) || 0;
     const valStr = (input.value !== undefined && input.value !== null ? String(input.value) : '').trim();
     const v = valStr === '' ? prev : (parseFloat(valStr.replace(',', '.')) || 0);
@@ -160,7 +162,7 @@ export async function renderRegisterPage() {
       input.style.background = '#fff5f5';
       if (warnEl) {
         const sign = diff >= 0 ? '+' : '';
-        warnEl.textContent = `⚠️ Revisa la toma de datos: posible error (${sign}${diff.toLocaleString('es-ES')} L respecto al anterior)`;
+        warnEl.textContent = `⚠️ Revisar ${c} ${s} - Error datos (${sign}${diff.toLocaleString('es-ES')} L)`;
         warnEl.style.display = 'block';
       }
     } else if (isSmaller) {
@@ -249,7 +251,7 @@ export async function renderRegisterPage() {
 
       if (isLargeDiff) {
         const sign = diff >= 0 ? '+' : '';
-        largeDiffCounters.push(`• ${s} (${c}): ${sign}${diff.toLocaleString('es-ES')} L (Nuevo ${v.toLocaleString('es-ES')} vs Ant. ${prev.toLocaleString('es-ES')})`);
+        largeDiffCounters.push(`• Revisar ${c} ${s} - Error datos (${sign}${diff.toLocaleString('es-ES')} L)`);
         if (!firstSuspectInput) firstSuspectInput = input;
       } else if (isSmaller) {
         smallerCounters.push(`• ${s} (${c}): Nuevo ${v} L < Anterior ${prev} L`);
@@ -262,13 +264,12 @@ export async function renderRegisterPage() {
 
     if (largeDiffCounters.length > 0) {
       const proceed = confirm(
-        `⚠️ REVISA LA TOMA DE DATOS — POSIBLE ERROR:\n\n` +
-        `Hay totalizadores con diferencia sospechosa (> +${MAX_POSITIVE_DIFF.toLocaleString('es-ES')} L o < ${MAX_NEGATIVE_DIFF} L) respecto a la lectura anterior:\n\n` +
+        `⚠️ REVISAR TOMA DE DATOS — ERROR DATOS:\n\n` +
         largeDiffCounters.join('\n') +
         `\n\nPulsa CANCELAR para revisar y corregir los datos (o Aceptar solo si estás seguro, ej. cambio de surtidor).`
       );
       if (!proceed) {
-        showToast('Revisa la toma de datos: posible error en contadores', 'error');
+        showToast(largeDiffCounters[0].replace('• ', ''), 'error');
         if (firstSuspectInput) {
           const secContent = firstSuspectInput.closest('.section-content');
           if (secContent) secContent.style.display = 'flex';
