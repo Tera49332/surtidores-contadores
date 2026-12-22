@@ -263,26 +263,10 @@ export async function renderRegisterPage() {
     });
 
     if (largeDiffCounters.length > 0) {
-      if (!isAdmin()) {
-        alert(
-          `⛔ BLOQUEADO — ERROR EN TOMA DE DATOS:\n\n` +
-          largeDiffCounters.join('\n') +
-          `\n\nNo se puede guardar hasta corregir los contadores marcados.`
-        );
-        showToast(largeDiffCounters[0].replace('• ', ''), 'error');
-        if (firstSuspectInput) {
-          const secContent = firstSuspectInput.closest('.section-content');
-          if (secContent) secContent.style.display = 'flex';
-          firstSuspectInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          firstSuspectInput.focus();
-        }
-        return;
-      }
-
       const proceed = confirm(
         `⚠️ REVISAR TOMA DE DATOS — ERROR DATOS:\n\n` +
         largeDiffCounters.join('\n') +
-        `\n\nPulsa CANCELAR para revisar y corregir los datos (o Aceptar solo si estás seguro, ej. cambio de surtidor).`
+        `\n\nRevisa los contadores marcados. Pulsa CANCELAR para corregirlos, o Aceptar si estás seguro de que el contador es correcto.`
       );
       if (!proceed) {
         showToast(largeDiffCounters[0].replace('• ', ''), 'error');
